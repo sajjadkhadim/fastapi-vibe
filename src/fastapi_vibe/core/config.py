@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APPLICATION_NAME = "fastapi-vibe"
@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_api_base_url: str = "http://localhost:11434"
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
+    jwt_secret_key: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=60, gt=0)
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -77,6 +80,48 @@ class Settings(BaseSettings):
         if timeout <= 0:
             raise ValueError("llm_timeout_seconds must be greater than zero.")
         return timeout
+
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validate_jwt_algorithm(cls, value: str) -> str:
+        normalized = str(value).strip()
+        if normalized != "HS256":
+            raise ValueError("JWT algorithm must be HS256.")
+        return normalized
+
+    @field_validator("jwt_secret_key", mode="before")
+    @classmethod
+    def validate_jwt_secret_key(cls, value: object) -> SecretStr:
+        if value is None:
+            raise ValueError("JWT_SECRET_KEY is required and must be a non-empty secret.")
+
+        secret = str(value).strip()
+        if not secret:
+            raise ValueError("JWT_SECRET_KEY is required and must be a non-empty secret.")
+        return SecretStr(secret)
+
+    @model_validator(mode="after")
+    def validate_production_security_settings(self) -> "Settings":
+        environment = str(self.environment).strip().lower()
+        secret = self.jwt_secret_key.get_secret_value().strip()
+        placeholder_values = {
+            "change-me-in-development",
+            "change-me-in-development-use-a-real-secret",
+            "development-secret",
+            "replace-me",
+            "secret",
+        }
+
+        if environment == "production" and secret.lower() in placeholder_values:
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a real secret in production. "
+                "Do not use the development placeholder value."
+            )
+
+        if self.jwt_algorithm != "HS256":
+            raise ValueError("JWT algorithm must be HS256.")
+
+        return self
 
 
 @lru_cache

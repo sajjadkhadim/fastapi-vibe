@@ -1,12 +1,14 @@
 import json
 
 import httpx
+import jwt
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from fastapi_vibe.app import create_app
 from fastapi_vibe.core.config import Settings, get_settings
+from fastapi_vibe.core.security import create_access_token, decode_access_token
 from fastapi_vibe.errors.llm import (
     LLMProviderUnavailableError,
     LLMTimeoutError,
@@ -35,6 +37,79 @@ class FakeStreamingLLMClient:
     def stream_generate(self, message: str):
         yield f"first:{message}"
         yield f"second:{message}"
+
+
+def auth_headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token('test-user')}"}
+
+
+def test_ai_chat_rejects_malformed_jwt() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/v1/ai/chat",
+        json={"message": "hello"},
+        headers={"Authorization": "Bearer not-a-valid-jwt-token"},
+    )
+
+    assert response.status_code == 401
+    payload = response.json()
+    assert payload["error_code"] == "http_error"
+    assert payload["message"] == "Invalid authentication credentials"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert "not-a-valid-jwt-token" not in response.text
+    assert "secret" not in response.text.lower()
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_rejects_expired_jwt() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
+
+    token = jwt.encode(
+        {"sub": "test-user", "exp": 1},
+        get_settings().jwt_secret_key.get_secret_value(),
+        algorithm="HS256",
+    )
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 401
+    payload = response.json()
+    assert payload["error_code"] == "http_error"
+    assert payload["message"] == "Token has expired"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert "Token has expired" in response.text
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_rejects_jwt_signed_with_wrong_secret() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
+
+    token = jwt.encode(
+        {"sub": "test-user", "exp": 9999999999},
+        "wrong-secret-value-that-does-not-match",
+        algorithm="HS256",
+    )
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 401
+    payload = response.json()
+    assert payload["error_code"] == "http_error"
+    assert payload["message"] == "Invalid authentication credentials"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert "wrong-secret-value-that-does-not-match" not in response.text
+    assert "signature" not in response.text.lower()
+
+    app.dependency_overrides.clear()
 
 
 def test_settings_default_values(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -153,6 +228,30 @@ def test_settings_secret_str_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.llm_api_key.get_secret_value() == "strong-secret"
 
 
+def test_settings_require_real_secret_in_production() -> None:
+    with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
+        Settings(
+            environment="production",
+            jwt_secret_key="change-me-in-development",
+            jwt_algorithm="HS256",
+            jwt_access_token_expire_minutes=60,
+        )
+
+
+def test_create_access_token_round_trips() -> None:
+    settings = Settings(
+        jwt_secret_key="test-secret-key-long-enough-for-hs256-1234567890",
+        jwt_algorithm="HS256",
+        jwt_access_token_expire_minutes=60,
+    )
+
+    token = create_access_token("user-123")
+    claims = decode_access_token(token)
+
+    assert claims["sub"] == "user-123"
+    assert settings.jwt_algorithm == "HS256"
+
+
 def test_get_settings_cache_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_MODEL", "cached-one")
     get_settings.cache_clear()
@@ -192,7 +291,7 @@ def test_ai_chat_returns_mocked_response() -> None:
     app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat", json={"message": "hello there"})
+    response = client.post("/api/v1/ai/chat", json={"message": "hello there"}, headers=auth_headers())
 
     assert response.status_code == 200
     assert response.json() == {"message": "echo: hello there", "model": "fake-model"}
@@ -205,7 +304,7 @@ def test_ai_chat_validates_required_message() -> None:
     app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat", json={})
+    response = client.post("/api/v1/ai/chat", json={}, headers=auth_headers())
 
     assert response.status_code == 422
     payload = response.json()
@@ -216,12 +315,44 @@ def test_ai_chat_validates_required_message() -> None:
     app.dependency_overrides.clear()
 
 
-def test_ai_chat_stream_returns_ndjson_chunks() -> None:
+def test_ai_chat_requires_authentication() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+
+    assert response.status_code == 401
+    payload = response.json()
+    assert payload["error_code"] == "http_error"
+    assert payload["message"] == "Authentication required"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_stream_requires_authentication() -> None:
     app = create_app()
     app.dependency_overrides[get_llm_client] = lambda: FakeStreamingLLMClient()
 
     client = TestClient(app)
     response = client.post("/api/v1/ai/chat/stream", json={"message": "hello"})
+
+    assert response.status_code == 401
+    payload = response.json()
+    assert payload["error_code"] == "http_error"
+    assert payload["message"] == "Authentication required"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_stream_returns_ndjson_chunks() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeStreamingLLMClient()
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat/stream", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/x-ndjson")
@@ -244,7 +375,7 @@ def test_ai_chat_uses_default_not_configured_provider(monkeypatch: pytest.Monkey
     monkeypatch.setattr("fastapi_vibe.providers.ollama_client.OllamaClient.generate", fake_generate)
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 503
     payload = response.json()
@@ -504,7 +635,7 @@ def test_ai_chat_maps_llm_timeout_to_504() -> None:
     app.dependency_overrides[get_llm_client] = lambda: TimeoutLLMClient()
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 504
     payload = response.json()
@@ -519,7 +650,7 @@ def test_ai_chat_maps_provider_unavailable_to_503() -> None:
     app.dependency_overrides[get_llm_client] = lambda: UnavailableLLMClient()
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 503
     payload = response.json()
@@ -534,7 +665,7 @@ def test_ai_chat_maps_upstream_error_to_502() -> None:
     app.dependency_overrides[get_llm_client] = lambda: UpstreamLLMClient()
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 502
     payload = response.json()
@@ -549,7 +680,7 @@ def test_ai_chat_unexpected_exception_uses_generic_500() -> None:
     app.dependency_overrides[get_llm_client] = lambda: ExplodingLLMClient()
 
     client = TestClient(app, raise_server_exceptions=False)
-    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 500
     payload = response.json()
@@ -576,7 +707,7 @@ def test_ai_chat_stream_failure_after_start_does_not_expose_internal_details() -
     app.dependency_overrides[get_llm_client] = lambda: BrokenStreamingLLMClient()
 
     client = TestClient(app)
-    response = client.post("/api/v1/ai/chat/stream", json={"message": "hello"})
+    response = client.post("/api/v1/ai/chat/stream", json={"message": "hello"}, headers=auth_headers())
 
     assert response.status_code == 200
     lines = response.text.strip().splitlines()

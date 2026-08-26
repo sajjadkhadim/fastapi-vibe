@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
+from fastapi_vibe.core.security import get_current_user
 from fastapi_vibe.errors.llm import LLMError
 from fastapi_vibe.providers.llm_client import LLMClient, get_llm_client
 from fastapi_vibe.schemas.ai import ChatRequest, ChatResponse
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 @router.post("/chat", response_model=ChatResponse)
 def chat_with_ai(
     payload: ChatRequest,
+    _: Annotated[dict[str, object], Depends(get_current_user)],
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
 ) -> ChatResponse:
     service = ChatService(llm_client)
@@ -28,6 +30,7 @@ def chat_with_ai(
 @router.post("/chat/stream")
 def chat_with_ai_stream(
     payload: ChatRequest,
+    _: Annotated[dict[str, object], Depends(get_current_user)],
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
 ) -> StreamingResponse:
     service = ChatService(llm_client)
