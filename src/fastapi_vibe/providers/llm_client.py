@@ -17,6 +17,9 @@ class LLMClient(Protocol):
     def stream_generate(self, message: str) -> Iterator[str]:
         """Generate a streaming response for the provided user message."""
 
+    def is_ready(self) -> bool:
+        """Return whether the provider can accept requests."""
+
 
 class MockLLMClient:
     def __init__(self, model_name: str) -> None:
@@ -28,15 +31,25 @@ class MockLLMClient:
     def stream_generate(self, message: str) -> Iterator[str]:
         yield message
 
+    def is_ready(self) -> bool:
+        return True
 
-def get_llm_client(settings: Annotated[Settings, Depends(get_settings)]) -> LLMClient:
+
+def create_llm_client(settings: Settings) -> LLMClient:
     if settings.llm_provider == "ollama":
         return OllamaClient(settings)
 
     if settings.llm_provider == "mock":
         return MockLLMClient(settings.llm_model)
 
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Unsupported LLM provider configuration.",
-    )
+    raise ValueError("Unsupported LLM provider configuration.")
+
+
+def get_llm_client(settings: Annotated[Settings, Depends(get_settings)]) -> LLMClient:
+    try:
+        return create_llm_client(settings)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Unsupported LLM provider configuration.",
+        ) from exc

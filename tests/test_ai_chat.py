@@ -6,8 +6,13 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from fastapi_vibe.app import create_app
-from fastapi_vibe.core.config import Settings
-from fastapi_vibe.providers.llm_client import get_llm_client
+from fastapi_vibe.core.config import Settings, get_settings
+from fastapi_vibe.errors.llm import (
+    LLMProviderUnavailableError,
+    LLMTimeoutError,
+    LLMUpstreamError,
+)
+from fastapi_vibe.providers.llm_client import create_llm_client, get_llm_client
 from fastapi_vibe.providers.ollama_client import OllamaClient
 
 
@@ -30,6 +35,156 @@ class FakeStreamingLLMClient:
     def stream_generate(self, message: str):
         yield f"first:{message}"
         yield f"second:{message}"
+
+
+def test_settings_default_values(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
+    for key in [
+        "ENVIRONMENT",
+        "LLM_PROVIDER",
+        "LLM_MODEL",
+        "LLM_API_KEY",
+        "LLM_API_BASE_URL",
+        "LLM_TIMEOUT_SECONDS",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    get_settings.cache_clear()
+    settings = Settings()
+
+    assert settings.environment == "development"
+    assert settings.llm_provider == "ollama"
+    assert settings.llm_model == "gemma3:1b"
+    assert settings.llm_api_base_url == "http://localhost:11434"
+    assert settings.llm_timeout_seconds == 30.0
+    assert settings.llm_api_key is None
+
+
+def test_settings_loads_environment_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("LLM_MODEL", "custom-model")
+    monkeypatch.setenv("LLM_API_BASE_URL", "https://example.com")
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "12.5")
+    monkeypatch.setenv("LLM_API_KEY", "super-secret-key")
+
+    get_settings.cache_clear()
+    settings = Settings()
+
+    assert settings.environment == "production"
+    assert settings.llm_provider == "ollama"
+    assert settings.llm_model == "custom-model"
+    assert settings.llm_api_base_url == "https://example.com"
+    assert settings.llm_timeout_seconds == 12.5
+    assert settings.llm_api_key is not None
+    assert settings.llm_api_key.get_secret_value() == "super-secret-key"
+
+
+def test_settings_loads_from_dotenv_file(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "ENVIRONMENT=staging\n"
+        "LLM_PROVIDER=ollama\n"
+        "LLM_MODEL=dotenv-model\n"
+        "LLM_API_BASE_URL=https://dotenv.example.com\n"
+        "LLM_TIMEOUT_SECONDS=15\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    for key in [
+        "ENVIRONMENT",
+        "LLM_PROVIDER",
+        "LLM_MODEL",
+        "LLM_API_KEY",
+        "LLM_API_BASE_URL",
+        "LLM_TIMEOUT_SECONDS",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    settings = Settings()
+
+    assert settings.environment == "staging"
+    assert settings.llm_provider == "ollama"
+    assert settings.llm_model == "dotenv-model"
+    assert settings.llm_api_base_url == "https://dotenv.example.com"
+    assert settings.llm_timeout_seconds == 15.0
+
+
+def test_settings_valid_log_levels() -> None:
+    assert Settings(log_level="debug").log_level == "DEBUG"
+    assert Settings(log_level="INFO").log_level == "INFO"
+    assert Settings(log_level="warning").log_level == "WARNING"
+    assert Settings(log_level="ERROR").log_level == "ERROR"
+
+
+def test_settings_invalid_log_level() -> None:
+    with pytest.raises(ValueError, match="log_level"):
+        Settings(log_level="VERBOSE")
+
+
+def test_settings_invalid_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    with pytest.raises(ValueError, match="greater than zero"):
+        Settings(llm_timeout_seconds=0)
+
+
+def test_settings_invalid_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    with pytest.raises(ValueError, match="Unsupported LLM provider"):
+        Settings(llm_provider="openai")
+
+
+def test_settings_invalid_model() -> None:
+    with pytest.raises(ValueError, match="llm_model"):
+        Settings(llm_model="   ")
+
+
+def test_settings_invalid_base_url() -> None:
+    with pytest.raises(ValueError):
+        Settings(llm_api_base_url="ftp://localhost")
+
+
+def test_settings_secret_str_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    settings = Settings(llm_api_key="strong-secret")
+    assert settings.llm_api_key is not None
+    assert settings.llm_api_key.get_secret_value() == "strong-secret"
+
+
+def test_get_settings_cache_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_MODEL", "cached-one")
+    get_settings.cache_clear()
+    first = get_settings()
+    assert first.llm_model == "cached-one"
+
+    monkeypatch.setenv("LLM_MODEL", "cached-two")
+    get_settings.cache_clear()
+    second = get_settings()
+    assert second.llm_model == "cached-two"
+
+    get_settings.cache_clear()
+
+
+def test_create_llm_client_uses_ollama_provider() -> None:
+    settings = Settings(llm_provider="ollama", llm_model="gemma3:1b")
+    client = create_llm_client(settings)
+
+    assert isinstance(client, OllamaClient)
+    assert client.model_name == "gemma3:1b"
+
+
+def test_create_llm_client_rejects_unsupported_provider() -> None:
+    settings = Settings.model_construct(
+        llm_provider="openai",
+        llm_model="some-model",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+    )
+
+    with pytest.raises(ValueError, match="Unsupported LLM provider"):
+        create_llm_client(settings)
 
 
 def test_ai_chat_returns_mocked_response() -> None:
@@ -95,6 +250,116 @@ def test_ai_chat_uses_default_not_configured_provider(monkeypatch: pytest.Monkey
     payload = response.json()
     assert payload["error_code"] == "http_error"
     assert payload["message"] == "The AI provider is unavailable."
+
+
+def test_ollama_client_ready_when_version_endpoint_responds(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+    )
+
+    def fake_get(url: str, timeout: float) -> httpx.Response:
+        assert url == "http://localhost:11434/api/version"
+        assert timeout == 30.0
+        return httpx.Response(200, json={"version": "0.9.0"})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+    client = OllamaClient(settings)
+    assert client.is_ready() is True
+
+
+def test_ollama_client_ready_false_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+    )
+
+    def fake_get(url: str, timeout: float) -> httpx.Response:
+        del url, timeout
+        raise httpx.TimeoutException("timed out")
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+    client = OllamaClient(settings)
+    assert client.is_ready() is False
+
+
+def test_ollama_client_ready_false_on_connection_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+    )
+
+    def fake_get(url: str, timeout: float) -> httpx.Response:
+        del url, timeout
+        raise httpx.RequestError("connection failed")
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+    client = OllamaClient(settings)
+    assert client.is_ready() is False
+
+
+def test_ready_endpoint_returns_200_when_ollama_is_healthy(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_app()
+
+    class ReadyLLMClient:
+        model_name = "gemma3:1b"
+
+        def generate(self, message: str) -> str:
+            return message
+
+        def stream_generate(self, message: str):
+            yield message
+
+        def is_ready(self) -> bool:
+            return True
+
+    app.dependency_overrides[get_llm_client] = lambda: ReadyLLMClient()
+    client = TestClient(app)
+    response = client.get("/api/v1/ready")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready", "provider": "ollama", "model": "gemma3:1b"}
+
+    app.dependency_overrides.clear()
+
+
+def test_ready_endpoint_returns_503_when_ollama_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_app()
+
+    class UnreadyLLMClient:
+        model_name = "gemma3:1b"
+
+        def generate(self, message: str) -> str:
+            return message
+
+        def stream_generate(self, message: str):
+            yield message
+
+        def is_ready(self) -> bool:
+            return False
+
+    app.dependency_overrides[get_llm_client] = lambda: UnreadyLLMClient()
+    client = TestClient(app)
+    response = client.get("/api/v1/ready")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "unavailable",
+        "provider": "ollama",
+        "model": "gemma3:1b",
+        "details": "Ollama is unavailable",
+    }
+
+    app.dependency_overrides.clear()
 
 
 def test_ollama_client_returns_only_generated_text(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,8 +444,146 @@ def test_ollama_client_raises_for_timeout(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(httpx, "post", fake_post)
 
     client = OllamaClient(settings)
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(Exception) as exc_info:
         client.generate("hello")
 
-    assert exc_info.value.status_code == 504
-    assert exc_info.value.detail == "The AI provider timed out."
+    assert exc_info.value.__class__.__name__ == "LLMTimeoutError"
+    assert str(exc_info.value) == "The AI provider timed out."
+
+
+class TimeoutLLMClient:
+    model_name = "timeout-model"
+
+    def generate(self, message: str) -> str:
+        del message
+        raise LLMTimeoutError("The AI provider timed out.")
+
+    def stream_generate(self, message: str):
+        del message
+        raise LLMTimeoutError("The AI provider timed out.")
+
+
+class UnavailableLLMClient:
+    model_name = "unavailable-model"
+
+    def generate(self, message: str) -> str:
+        del message
+        raise LLMProviderUnavailableError("The AI provider is unavailable.")
+
+    def stream_generate(self, message: str):
+        del message
+        raise LLMProviderUnavailableError("The AI provider is unavailable.")
+
+
+class UpstreamLLMClient:
+    model_name = "upstream-model"
+
+    def generate(self, message: str) -> str:
+        del message
+        raise LLMUpstreamError("The AI provider returned an unexpected error.")
+
+    def stream_generate(self, message: str):
+        del message
+        raise LLMUpstreamError("The AI provider returned an unexpected error.")
+
+
+class ExplodingLLMClient:
+    model_name = "exploding-model"
+
+    def generate(self, message: str) -> str:
+        del message
+        raise RuntimeError("boom")
+
+    def stream_generate(self, message: str):
+        del message
+        raise RuntimeError("boom")
+
+
+def test_ai_chat_maps_llm_timeout_to_504() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: TimeoutLLMClient()
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+
+    assert response.status_code == 504
+    payload = response.json()
+    assert payload["error_code"] == "LLM_TIMEOUT"
+    assert payload["message"] == "The AI provider timed out."
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_maps_provider_unavailable_to_503() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: UnavailableLLMClient()
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+
+    assert response.status_code == 503
+    payload = response.json()
+    assert payload["error_code"] == "LLM_PROVIDER_UNAVAILABLE"
+    assert payload["message"] == "The AI provider is unavailable."
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_maps_upstream_error_to_502() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: UpstreamLLMClient()
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+
+    assert response.status_code == 502
+    payload = response.json()
+    assert payload["error_code"] == "LLM_UPSTREAM_ERROR"
+    assert payload["message"] == "The AI provider returned an unexpected error."
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_unexpected_exception_uses_generic_500() -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: ExplodingLLMClient()
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post("/api/v1/ai/chat", json={"message": "hello"})
+
+    assert response.status_code == 500
+    payload = response.json()
+    assert payload["error_code"] == "internal_server_error"
+    assert payload["message"] == "An internal server error occurred"
+
+    app.dependency_overrides.clear()
+
+
+def test_ai_chat_stream_failure_after_start_does_not_expose_internal_details() -> None:
+    app = create_app()
+
+    class BrokenStreamingLLMClient:
+        model_name = "broken-stream-model"
+
+        def generate(self, message: str) -> str:
+            del message
+            return "ignored"
+
+        def stream_generate(self, message: str):
+            yield "first"
+            raise LLMProviderUnavailableError("The AI provider is unavailable.")
+
+    app.dependency_overrides[get_llm_client] = lambda: BrokenStreamingLLMClient()
+
+    client = TestClient(app)
+    response = client.post("/api/v1/ai/chat/stream", json={"message": "hello"})
+
+    assert response.status_code == 200
+    lines = response.text.strip().splitlines()
+    assert lines[0] == '{"message": "first", "model": "broken-stream-model"}'
+    assert 'Internal' not in response.text
+    assert 'Traceback' not in response.text
+    assert 'boom' not in response.text
+    assert 'The AI provider is unavailable.' in response.text
+
+    app.dependency_overrides.clear()
