@@ -315,3 +315,16 @@ When reporting completed work, provide:
 4. Tests executed
 5. Test results
 6. Remaining concerns
+
+## Planning Gate
+
+For non-trivial or architectural changes:
+
+1. Inspect the repository.
+2. Explain the relevant existing implementation.
+3. Propose a concrete implementation plan.
+4. List files that will be created or modified.
+5. Identify risks and trade-offs.
+6. Stop and wait for user approval.
+
+Do not implement the planned changes until approval is given.

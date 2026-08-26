@@ -1,0 +1,52 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# pytest / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+
+# Build / package artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+*.whl
+
+# Environment files with secrets
+.env
+.env.*
+!.env.example
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# OS / editor temp
+*~
+*.swp
+*.swo
+*.tmp
+*.temp
+
+# VS Code (local; add shared files explicitly if needed)
+.vscode/
+
+# JetBrains
+.idea/
+
+# Cursor: local/secrets only (do not ignore shared rules)
+.cursor/mcp.json
+.cursor/*.log
