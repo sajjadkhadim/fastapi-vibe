@@ -4,9 +4,10 @@ import { defineStore } from 'pinia';
 import apiClient from '../api/client';
 
 const STORAGE_KEY = 'fastapi_vibe_access_token';
+const LEGACY_STORAGE_KEY = 'fastapi_vibe_token';
 
 export const useAuthStore = defineStore('auth', () => {
-  const accessToken = ref<string | null>(localStorage.getItem(STORAGE_KEY));
+  const accessToken = ref<string | null>(localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY));
 
   const isAuthenticated = computed(() => Boolean(accessToken.value));
 
@@ -15,10 +16,12 @@ export const useAuthStore = defineStore('auth', () => {
 
     if (nextToken) {
       localStorage.setItem(STORAGE_KEY, nextToken);
+      localStorage.setItem(LEGACY_STORAGE_KEY, nextToken);
       return;
     }
 
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   }
 
   async function login(username: string, password: string) {
@@ -39,6 +42,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     accessToken,
     isAuthenticated,
+    setToken,
     login,
     logout,
   };

@@ -16,7 +16,7 @@ function handleLogout() {
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        FastAPI Vibe
+        FastAPI Vibe - Chat
       </div>
       <nav
         class="nav"
@@ -24,6 +24,9 @@ function handleLogout() {
       >
         <RouterLink to="/home">
           Home
+        </RouterLink>
+        <RouterLink to="/home/chat">
+          AI Chat
         </RouterLink>
         <button
           type="button"

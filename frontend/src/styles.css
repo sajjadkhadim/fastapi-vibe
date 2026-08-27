@@ -170,3 +170,92 @@ input {
   margin: 0.5rem 0 0;
   color: #cbd5e1;
 }
+
+.actions-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.chat-card {
+  max-width: 720px;
+  margin: 0 auto;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 18px;
+  padding: 2rem;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.35);
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.secondary-button {
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.message-row {
+  display: flex;
+}
+
+.message-row--user {
+  justify-content: flex-end;
+}
+
+.message-row--assistant {
+  justify-content: flex-start;
+}
+
+.message-bubble {
+  max-width: 75%;
+  border-radius: 14px;
+  padding: 0.8rem 1rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.message-bubble--user {
+  background: #2563eb;
+  color: #eff6ff;
+}
+
+.message-bubble--assistant {
+  background: rgba(148, 163, 184, 0.15);
+  color: #e2e8f0;
+}
+
+.chat-form {
+  margin-top: 1.5rem;
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 120px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  padding: 0.8rem 1rem;
+  font: inherit;
+}
+
+textarea:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
