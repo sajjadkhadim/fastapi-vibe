@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 
+import { normalizeApiError } from '../api/client';
 import { sendChatMessage } from '../api/chat';
 import { useAuthStore } from '../stores/auth';
 
@@ -46,7 +47,7 @@ function parseStreamLine(rawLine: string): { message?: string; error?: string } 
     const parsed = JSON.parse(trimmedLine) as Record<string, unknown>;
 
     if (typeof parsed.error_code === 'string') {
-      return { error: 'The AI service could not complete the request.' };
+      return { error: normalizeApiError({ response: { status: 500, data: parsed } }).message };
     }
 
     if (typeof parsed.message === 'string') {
@@ -61,77 +62,85 @@ function parseStreamLine(rawLine: string): { message?: string; error?: string } 
 
 async function streamAssistantResponse(prompt: string, assistantMessageId: number) {
   const token = getStoredAccessToken();
-  const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'}/api/v1/ai/chat/stream`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ message: prompt }),
-  });
-
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('Your session may have expired. Please sign in again.');
-    }
-
-    throw new Error('The AI service could not complete the request.');
-  }
-
-  if (!response.body) {
-    throw new Error('The AI service did not return a stream.');
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
 
   try {
-    while (true) {
-      const { value, done } = await reader.read();
+    const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'}/api/v1/ai/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ message: prompt }),
+    });
 
-      if (done) {
-        break;
-      }
+    if (!response.ok) {
+      const errorPayload = await response.json().catch(() => null);
+      throw normalizeApiError({
+        response: {
+          status: response.status,
+          data: errorPayload,
+        },
+      });
+    }
 
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split(/\r?\n/);
-      buffer = parts.pop() ?? '';
+    if (!response.body) {
+      throw new Error('The AI service did not return a stream.');
+    }
 
-      for (const part of parts) {
-        const parsed = parseStreamLine(part);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
 
-        if (!parsed) {
-          continue;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+
+        if (done) {
+          break;
         }
 
-        if (parsed.error) {
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n/);
+        buffer = parts.pop() ?? '';
+
+        for (const part of parts) {
+          const parsed = parseStreamLine(part);
+
+          if (!parsed) {
+            continue;
+          }
+
+          if (parsed.error) {
+            throw new Error(parsed.error);
+          }
+
+          const assistantMessage = messages.value.find((message) => message.id === assistantMessageId);
+          if (assistantMessage) {
+            assistantMessage.text += parsed.message ?? '';
+          }
+        }
+      }
+
+      if (buffer.trim()) {
+        const parsed = parseStreamLine(buffer);
+
+        if (parsed?.error) {
           throw new Error(parsed.error);
         }
 
-        const assistantMessage = messages.value.find((message) => message.id === assistantMessageId);
-        if (assistantMessage) {
-          assistantMessage.text += parsed.message ?? '';
+        if (parsed?.message) {
+          const assistantMessage = messages.value.find((message) => message.id === assistantMessageId);
+          if (assistantMessage) {
+            assistantMessage.text += parsed.message;
+          }
         }
       }
+    } finally {
+      reader.releaseLock();
     }
-
-    if (buffer.trim()) {
-      const parsed = parseStreamLine(buffer);
-
-      if (parsed?.error) {
-        throw new Error(parsed.error);
-      }
-
-      if (parsed?.message) {
-        const assistantMessage = messages.value.find((message) => message.id === assistantMessageId);
-        if (assistantMessage) {
-          assistantMessage.text += parsed.message;
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
+  } catch (error) {
+    const normalizedError = normalizeApiError(error, 'The AI service could not complete the request.');
+    throw new Error(normalizedError.message);
   }
 }
 
@@ -168,8 +177,8 @@ async function handleSubmit() {
       text: response.message,
     });
   } catch (error) {
-    const sanitizedError = error instanceof Error ? error.message : 'Unable to reach the AI chat service right now.';
-    errorMessage.value = sanitizedError;
+    const normalizedError = normalizeApiError(error, 'Unable to reach the AI chat service right now.');
+    errorMessage.value = normalizedError.message;
   } finally {
     isSending.value = false;
   }
