@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_api_base_url: str = "http://localhost:11434"
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
+    llm_max_retries: int = Field(default=2, ge=0)
     database_url: str = "sqlite+aiosqlite:///./fastapi_vibe.db"
     database_echo: bool = False
     auth_username: str = "admin"
@@ -84,6 +85,18 @@ class Settings(BaseSettings):
         if timeout <= 0:
             raise ValueError("llm_timeout_seconds must be greater than zero.")
         return timeout
+
+    @field_validator("llm_max_retries", mode="before")
+    @classmethod
+    def validate_max_retries(cls, value: object) -> int:
+        try:
+            retries = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("llm_max_retries must be an integer greater than or equal to zero.") from exc
+
+        if retries < 0:
+            raise ValueError("llm_max_retries must be greater than or equal to zero.")
+        return retries
 
     @field_validator("database_url")
     @classmethod

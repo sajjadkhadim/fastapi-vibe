@@ -1,8 +1,8 @@
 [project]
 name = "fastapi-vibe"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
+description = "FastAPI backend for the AI chat application"
+readme = "../README.md"
 authors = [
     { name = "Sajjad Khadim", email = "sajjadkhadim706@gmail.com" }
 ]

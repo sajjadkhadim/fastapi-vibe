@@ -123,6 +123,7 @@ def test_settings_default_values(monkeypatch: pytest.MonkeyPatch, tmp_path) -> N
         "LLM_API_KEY",
         "LLM_API_BASE_URL",
         "LLM_TIMEOUT_SECONDS",
+        "LLM_MAX_RETRIES",
     ]:
         monkeypatch.delenv(key, raising=False)
 
@@ -134,6 +135,7 @@ def test_settings_default_values(monkeypatch: pytest.MonkeyPatch, tmp_path) -> N
     assert settings.llm_model == "gemma3:1b"
     assert settings.llm_api_base_url == "http://localhost:11434"
     assert settings.llm_timeout_seconds == 30.0
+    assert settings.llm_max_retries == 2
     assert settings.llm_api_key is None
 
 
@@ -144,6 +146,7 @@ def test_settings_loads_environment_overrides(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setenv("LLM_MODEL", "custom-model")
     monkeypatch.setenv("LLM_API_BASE_URL", "https://example.com")
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "12.5")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "4")
     monkeypatch.setenv("LLM_API_KEY", "super-secret-key")
 
     get_settings.cache_clear()
@@ -154,6 +157,7 @@ def test_settings_loads_environment_overrides(monkeypatch: pytest.MonkeyPatch, t
     assert settings.llm_model == "custom-model"
     assert settings.llm_api_base_url == "https://example.com"
     assert settings.llm_timeout_seconds == 12.5
+    assert settings.llm_max_retries == 4
     assert settings.llm_api_key is not None
     assert settings.llm_api_key.get_secret_value() == "super-secret-key"
 
@@ -165,7 +169,8 @@ def test_settings_loads_from_dotenv_file(monkeypatch: pytest.MonkeyPatch, tmp_pa
         "LLM_PROVIDER=ollama\n"
         "LLM_MODEL=dotenv-model\n"
         "LLM_API_BASE_URL=https://dotenv.example.com\n"
-        "LLM_TIMEOUT_SECONDS=15\n",
+        "LLM_TIMEOUT_SECONDS=15\n"
+        "LLM_MAX_RETRIES=3\n",
         encoding="utf-8",
     )
 
@@ -177,6 +182,7 @@ def test_settings_loads_from_dotenv_file(monkeypatch: pytest.MonkeyPatch, tmp_pa
         "LLM_API_KEY",
         "LLM_API_BASE_URL",
         "LLM_TIMEOUT_SECONDS",
+        "LLM_MAX_RETRIES",
     ]:
         monkeypatch.delenv(key, raising=False)
 
@@ -187,6 +193,7 @@ def test_settings_loads_from_dotenv_file(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert settings.llm_model == "dotenv-model"
     assert settings.llm_api_base_url == "https://dotenv.example.com"
     assert settings.llm_timeout_seconds == 15.0
+    assert settings.llm_max_retries == 3
 
 
 def test_settings_valid_log_levels() -> None:
@@ -508,6 +515,114 @@ def test_ai_chat_stream_failure_does_not_record_success_audit() -> None:
         app.dependency_overrides.clear()
 
 
+def test_ollama_client_retries_connection_failure_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+        llm_max_retries=2,
+    )
+
+    calls: list[str] = []
+
+    def fake_post(url: str, json: dict[str, object], timeout: float) -> httpx.Response:
+        del url, timeout
+        calls.append(json["messages"][0]["content"])
+        if len(calls) == 1:
+            raise httpx.ConnectError("connection failed")
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "recovered"}})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    client = OllamaClient(settings)
+    assert client.generate("hello") == "recovered"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("status_code", [503, 502, 504])
+def test_ollama_client_retries_retryable_http_statuses(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+        llm_max_retries=2,
+    )
+
+    attempts = 0
+
+    def fake_post(url: str, json: dict[str, object], timeout: float) -> httpx.Response:
+        nonlocal attempts
+        del url, json, timeout
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(status_code, json={"error": "temporary outage"})
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "ok"}})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    client = OllamaClient(settings)
+    assert client.generate("hello") == "ok"
+    assert attempts == 2
+
+
+def test_ollama_client_does_not_retry_permanent_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+        llm_max_retries=2,
+    )
+
+    for status_code in (400, 401, 403, 404, 422):
+        calls = 0
+
+        def fake_post(url: str, json: dict[str, object], timeout: float) -> httpx.Response:
+            nonlocal calls
+            del url, json, timeout
+            calls += 1
+            return httpx.Response(status_code, json={"error": "bad request"})
+
+        monkeypatch.setattr(httpx, "post", fake_post)
+        client = OllamaClient(settings)
+
+        with pytest.raises(LLMUpstreamError):
+            client.generate("hello")
+
+        assert calls == 1
+
+
+def test_ollama_client_max_retries_is_explicit_and_deterministic(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_model="gemma3:1b",
+        llm_api_base_url="http://localhost:11434",
+        llm_timeout_seconds=30.0,
+        llm_max_retries=2,
+    )
+
+    attempts = 0
+
+    def fake_post(url: str, json: dict[str, object], timeout: float) -> httpx.Response:
+        nonlocal attempts
+        del url, json, timeout
+        attempts += 1
+        return httpx.Response(503, json={"error": "temporary outage"})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    client = OllamaClient(settings)
+    with pytest.raises(LLMProviderUnavailableError):
+        client.generate("hello")
+
+    assert attempts == 3
+
+
 def test_ai_chat_uses_default_not_configured_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_app()
 
@@ -722,7 +837,7 @@ def test_ollama_client_raises_for_timeout(monkeypatch: pytest.MonkeyPatch) -> No
         client.generate("hello")
 
     assert exc_info.value.__class__.__name__ == "LLMTimeoutError"
-    assert str(exc_info.value) == "The AI provider timed out."
+    assert str(exc_info.value) == "LLM provider timed out"
 
 
 class TimeoutLLMClient:
@@ -730,11 +845,11 @@ class TimeoutLLMClient:
 
     def generate(self, message: str) -> str:
         del message
-        raise LLMTimeoutError("The AI provider timed out.")
+        raise LLMTimeoutError("LLM provider timed out")
 
     def stream_generate(self, message: str):
         del message
-        raise LLMTimeoutError("The AI provider timed out.")
+        raise LLMTimeoutError("LLM provider timed out")
 
 
 class UnavailableLLMClient:
@@ -742,11 +857,11 @@ class UnavailableLLMClient:
 
     def generate(self, message: str) -> str:
         del message
-        raise LLMProviderUnavailableError("The AI provider is unavailable.")
+        raise LLMProviderUnavailableError("LLM provider unavailable")
 
     def stream_generate(self, message: str):
         del message
-        raise LLMProviderUnavailableError("The AI provider is unavailable.")
+        raise LLMProviderUnavailableError("LLM provider unavailable")
 
 
 class UpstreamLLMClient:
@@ -783,7 +898,7 @@ def test_ai_chat_maps_llm_timeout_to_504() -> None:
     assert response.status_code == 504
     payload = response.json()
     assert payload["error_code"] == "LLM_TIMEOUT"
-    assert payload["message"] == "The AI provider timed out."
+    assert payload["message"] == "LLM provider timed out"
 
     app.dependency_overrides.clear()
 
@@ -798,7 +913,7 @@ def test_ai_chat_maps_provider_unavailable_to_503() -> None:
     assert response.status_code == 503
     payload = response.json()
     assert payload["error_code"] == "LLM_PROVIDER_UNAVAILABLE"
-    assert payload["message"] == "The AI provider is unavailable."
+    assert payload["message"] == "LLM provider unavailable"
 
     app.dependency_overrides.clear()
 
