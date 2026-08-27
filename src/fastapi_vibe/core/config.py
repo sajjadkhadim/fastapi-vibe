@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
     database_url: str = "sqlite+aiosqlite:///./fastapi_vibe.db"
     database_echo: bool = False
+    auth_username: str = "admin"
+    auth_password: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
     jwt_secret_key: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=60, gt=0)
@@ -91,6 +93,28 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must not be empty.")
         return candidate
 
+    @field_validator("auth_username")
+    @classmethod
+    def validate_auth_username(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("AUTH_USERNAME is required and must be a non-empty string.")
+
+        candidate = str(value).strip()
+        if not candidate:
+            raise ValueError("AUTH_USERNAME is required and must be a non-empty string.")
+        return candidate
+
+    @field_validator("auth_password", mode="before")
+    @classmethod
+    def validate_auth_password(cls, value: object) -> SecretStr:
+        if value is None:
+            raise ValueError("AUTH_PASSWORD is required and must be a non-empty secret.")
+
+        secret = str(value).strip()
+        if not secret:
+            raise ValueError("AUTH_PASSWORD is required and must be a non-empty secret.")
+        return SecretStr(secret)
+
     @field_validator("jwt_algorithm")
     @classmethod
     def validate_jwt_algorithm(cls, value: str) -> str:
@@ -114,6 +138,7 @@ class Settings(BaseSettings):
     def validate_production_security_settings(self) -> "Settings":
         environment = str(self.environment).strip().lower()
         secret = self.jwt_secret_key.get_secret_value().strip()
+        auth_password = self.auth_password.get_secret_value().strip()
         placeholder_values = {
             "change-me-in-development",
             "change-me-in-development-use-a-real-secret",
@@ -125,6 +150,12 @@ class Settings(BaseSettings):
         if environment == "production" and secret.lower() in placeholder_values:
             raise ValueError(
                 "JWT_SECRET_KEY must be set to a real secret in production. "
+                "Do not use the development placeholder value."
+            )
+
+        if environment == "production" and auth_password.lower() in placeholder_values:
+            raise ValueError(
+                "AUTH_PASSWORD must be set to a real secret in production. "
                 "Do not use the development placeholder value."
             )
 

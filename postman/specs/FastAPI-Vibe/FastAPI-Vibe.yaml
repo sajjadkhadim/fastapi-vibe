@@ -1,0 +1,26 @@
+openapi: 3.0.0
+info:
+  title: FastAPI-Vibe
+  version: 1.0.0
+  description: ''
+servers:
+  - url: '{{BaseURL}}'
+paths:
+  /health:
+    get:
+      summary: Health
+      responses: {}
+      tags:
+        - V1
+  /ready:
+    get:
+      summary: Ready
+      responses: {}
+      tags:
+        - V1
+  /system/info:
+    get:
+      summary: System-Info
+      responses: {}
+      tags:
+        - V1

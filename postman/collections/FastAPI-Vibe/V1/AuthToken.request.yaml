@@ -1,0 +1,13 @@
+$kind: http-request
+name: Auth Token
+description: "Generate a JWT for protected routes."
+url: "{{BaseURL}}/api/v1/auth/token"
+method: POST
+order: 680498215337356
+body:
+  contentType: application/json
+  body: |
+    {
+      "username": "{{AuthUsername}}",
+      "password": "{{AuthPassword}}"
+    }

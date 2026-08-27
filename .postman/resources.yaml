@@ -1,9 +1,8 @@
-# Use this workspace to collaborate
 workspace:
   id: 93dfc1d8-c7b1-4e0c-8c52-48b2b8dd193f
-
-# All resources in the `postman/` folder are automatically registered in Local View.
-# Point to additional files outside the `postman/` folder to register them individually. Example:
-#localResources:
-#  collections:
-#    - ../tests/E2E Test Collection/
+localResources:
+  specs:
+    - ../postman/specs/FastAPI-Vibe/FastAPI-Vibe.yaml
+resourceNameMappings:
+  specs:
+    - ../postman/specs/FastAPI-Vibe/FastAPI-Vibe.yaml: FastAPI-Vibe

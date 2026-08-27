@@ -1,0 +1,6 @@
+$kind: http-request
+name: Health
+description: ""
+url: "{{BaseURL}}/health"
+method: GET
+order: 1787826709547

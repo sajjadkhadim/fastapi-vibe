@@ -1,0 +1,6 @@
+$kind: http-request
+name: System-Info
+description: ""
+url: "{{BaseURL}}/system/info"
+method: GET
+order: 3534351854363444
