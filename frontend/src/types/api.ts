@@ -1,16 +1,5 @@
-export type TokenResponse = {
-  access_token: string;
-  token_type: string;
-};
-
-export type ChatRequest = {
-  message: string;
-};
-
-export type ChatResponse = {
-  message: string;
-  model: string;
-};
+export type { TokenResponse } from './auth';
+export type { ChatRequest, ChatResponse, StreamChatChunk, StreamChatError } from './ai';
 
 export type ApiErrorPayload = {
   error_code?: string;

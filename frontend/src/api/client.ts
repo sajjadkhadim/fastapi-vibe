@@ -1,5 +1,7 @@
 import axios from 'axios';
 
+import { useAuthStore } from '../stores/auth';
+
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000';
 
 const apiClient = axios.create({
@@ -14,6 +16,8 @@ function getStoredToken() {
 }
 
 function clearAuthenticationState() {
+  const authStore = useAuthStore();
+  authStore.logout();
   localStorage.removeItem('fastapi_vibe_access_token');
   localStorage.removeItem('fastapi_vibe_token');
 }

@@ -1,4 +1,4 @@
-import type { ChatRequest, ChatResponse } from '../types/api';
+import type { ChatRequest, ChatResponse } from '../types/ai';
 
 import apiClient from './client';
 

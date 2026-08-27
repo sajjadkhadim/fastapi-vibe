@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import axios from 'axios';
 
+import { normalizeApiError } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 
 const router = useRouter();
@@ -29,12 +29,14 @@ async function handleSubmit() {
     await authStore.login(trimmedUsername, trimmedPassword);
     await router.push({ name: 'home' });
   } catch (error) {
-    if (axios.isAxiosError(error) && error.response?.status === 401) {
-      errorMessage.value = 'Invalid username or password.';
+    const normalizedError = normalizeApiError(error, 'Unable to sign in right now.');
+
+    if (normalizedError.status === 401 || normalizedError.message.toLowerCase().includes('credentials')) {
+      errorMessage.value = normalizedError.message || 'Invalid credentials';
       return;
     }
 
-    errorMessage.value = 'Unable to sign in right now.';
+    errorMessage.value = normalizedError.message || 'Unable to sign in right now.';
   } finally {
     isSubmitting.value = false;
   }
