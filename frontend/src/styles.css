@@ -243,6 +243,20 @@ input {
   margin-top: 1.5rem;
 }
 
+.mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.mode-toggle input {
+  width: 1rem;
+  height: 1rem;
+}
+
 textarea {
   width: 100%;
   resize: vertical;
