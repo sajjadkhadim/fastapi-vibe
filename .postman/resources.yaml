@@ -1,5 +1,6 @@
 workspace:
   id: 93dfc1d8-c7b1-4e0c-8c52-48b2b8dd193f
+
 localResources:
   specs:
     - ../postman/specs/FastAPI-Vibe/FastAPI-Vibe.yaml

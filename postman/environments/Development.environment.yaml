@@ -6,3 +6,5 @@ values:
     value: admin
   - key: AuthPassword
     value: change-me-in-development-use-a-real-secret
+  - key: AuthToken
+    secret: true
