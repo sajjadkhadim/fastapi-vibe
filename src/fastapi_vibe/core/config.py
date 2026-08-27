@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_api_base_url: str = "http://localhost:11434"
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
+    database_url: str = "sqlite+aiosqlite:///./fastapi_vibe.db"
+    database_echo: bool = False
     jwt_secret_key: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=60, gt=0)
@@ -80,6 +82,14 @@ class Settings(BaseSettings):
         if timeout <= 0:
             raise ValueError("llm_timeout_seconds must be greater than zero.")
         return timeout
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        candidate = str(value).strip()
+        if not candidate:
+            raise ValueError("DATABASE_URL must not be empty.")
+        return candidate
 
     @field_validator("jwt_algorithm")
     @classmethod

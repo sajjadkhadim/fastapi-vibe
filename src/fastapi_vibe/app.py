@@ -13,6 +13,7 @@ from fastapi_vibe.core.logging import (
     reset_request_id,
     set_request_id,
 )
+from fastapi_vibe.db.session import init_db
 from fastapi_vibe.errors import register_error_handlers
 
 logger = logging.getLogger("fastapi_vibe.access")
@@ -75,6 +76,10 @@ def create_app() -> FastAPI:
             return response
         finally:
             reset_request_id(token)
+
+    @app.on_event("startup")
+    async def startup() -> None:
+        await init_db()
 
     register_error_handlers(app)
     app.include_router(api_router)

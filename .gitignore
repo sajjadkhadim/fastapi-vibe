@@ -23,6 +23,7 @@ dist/
 *.egg-info/
 *.egg
 *.whl
+*.db
 
 # Environment files with secrets
 .env

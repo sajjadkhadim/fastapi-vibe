@@ -13,6 +13,8 @@ dependencies = [
     "pyjwt>=2.10.1",
     "pydantic-settings>=2.15.0",
     "uvicorn[standard]>=0.52.4",
+    "sqlalchemy>=2.0.52",
+    "aiosqlite>=0.22.1",
 ]
 
 [project.scripts]

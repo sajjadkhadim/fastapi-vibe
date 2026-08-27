@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import httpx
@@ -16,6 +17,7 @@ from fastapi_vibe.errors.llm import (
 )
 from fastapi_vibe.providers.llm_client import create_llm_client, get_llm_client
 from fastapi_vibe.providers.ollama_client import OllamaClient
+from fastapi_vibe.services.background import record_ai_audit
 
 
 class FakeLLMClient:
@@ -363,6 +365,147 @@ def test_ai_chat_stream_returns_ndjson_chunks() -> None:
     ]
 
     app.dependency_overrides.clear()
+
+
+def test_chat_background_audit_uses_request_id_and_safe_metadata(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO", logger="fastapi_vibe.access"):
+        asyncio.run(
+            record_ai_audit(
+                request_id="trace-abc",
+                operation="chat",
+                status="success",
+                duration_ms=12.345,
+            )
+        )
+
+    assert any(record.name == "fastapi_vibe.access" for record in caplog.records)
+    audit_record = next(record for record in caplog.records if getattr(record, "request_id", None) == "trace-abc")
+    assert audit_record.operation == "chat"
+    assert audit_record.status == "success"
+    assert audit_record.duration_ms == 12.35
+    assert "hello" not in caplog.text
+    assert "Authorization" not in caplog.text
+    assert "secret" not in caplog.text.lower()
+
+
+def test_ai_chat_schedules_background_audit(caplog: pytest.LogCaptureFixture) -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
+
+    calls: list[dict[str, object]] = []
+
+    async def fake_record_ai_audit(*, request_id: str, operation: str, status: str, duration_ms: float) -> None:
+        calls.append({
+            "request_id": request_id,
+            "operation": operation,
+            "status": status,
+            "duration_ms": duration_ms,
+        })
+
+    import fastapi_vibe.api.v1.ai as ai_module
+
+    original = ai_module.background_service.record_ai_audit
+    ai_module.background_service.record_ai_audit = fake_record_ai_audit
+    try:
+        with caplog.at_level("INFO", logger="fastapi_vibe.access"):
+            client = TestClient(app)
+            response = client.post("/api/v1/ai/chat", json={"message": "hello there"}, headers=auth_headers())
+
+        assert response.status_code == 200
+        assert response.headers["X-Request-ID"]
+        assert len(calls) == 1
+        assert calls[0]["request_id"] == response.headers["X-Request-ID"]
+        assert calls[0]["operation"] == "chat"
+        assert calls[0]["status"] == "success"
+        assert isinstance(calls[0]["duration_ms"], float)
+    finally:
+        ai_module.background_service.record_ai_audit = original
+        app.dependency_overrides.clear()
+
+
+def test_ai_chat_stream_records_successful_audit(caplog: pytest.LogCaptureFixture) -> None:
+    app = create_app()
+    app.dependency_overrides[get_llm_client] = lambda: FakeStreamingLLMClient()
+
+    calls: list[dict[str, object]] = []
+
+    async def fake_record_ai_audit(*, request_id: str, operation: str, status: str, duration_ms: float) -> None:
+        calls.append({
+            "request_id": request_id,
+            "operation": operation,
+            "status": status,
+            "duration_ms": duration_ms,
+        })
+
+    import fastapi_vibe.api.v1.ai as ai_module
+
+    original = ai_module.background_service.record_ai_audit
+    ai_module.background_service.record_ai_audit = fake_record_ai_audit
+    try:
+        with caplog.at_level("INFO", logger="fastapi_vibe.access"):
+            client = TestClient(app)
+            response = client.post(
+                "/api/v1/ai/chat/stream",
+                json={"message": "hello"},
+                headers=auth_headers(),
+            )
+
+        assert response.status_code == 200
+        assert response.text
+        assert len(calls) == 1
+        assert calls[0]["request_id"] == response.headers["X-Request-ID"]
+        assert calls[0]["operation"] == "chat_stream"
+        assert calls[0]["status"] == "success"
+        assert isinstance(calls[0]["duration_ms"], float)
+    finally:
+        ai_module.background_service.record_ai_audit = original
+        app.dependency_overrides.clear()
+
+
+def test_ai_chat_stream_failure_does_not_record_success_audit() -> None:
+    app = create_app()
+
+    class BrokenStreamingLLMClient:
+        model_name = "broken-stream-model"
+
+        def generate(self, message: str) -> str:
+            del message
+            return "ignored"
+
+        def stream_generate(self, message: str):
+            yield "first"
+            raise LLMProviderUnavailableError("The AI provider is unavailable.")
+
+    app.dependency_overrides[get_llm_client] = lambda: BrokenStreamingLLMClient()
+
+    calls: list[dict[str, object]] = []
+
+    async def fake_record_ai_audit(*, request_id: str, operation: str, status: str, duration_ms: float) -> None:
+        calls.append({
+            "request_id": request_id,
+            "operation": operation,
+            "status": status,
+            "duration_ms": duration_ms,
+        })
+
+    import fastapi_vibe.api.v1.ai as ai_module
+
+    original = ai_module.background_service.record_ai_audit
+    ai_module.background_service.record_ai_audit = fake_record_ai_audit
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/api/v1/ai/chat/stream",
+            json={"message": "hello"},
+            headers=auth_headers(),
+        )
+
+        assert response.status_code == 200
+        assert calls == []
+        assert 'The AI provider is unavailable.' in response.text
+    finally:
+        ai_module.background_service.record_ai_audit = original
+        app.dependency_overrides.clear()
 
 
 def test_ai_chat_uses_default_not_configured_provider(monkeypatch: pytest.MonkeyPatch) -> None:
