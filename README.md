@@ -29,7 +29,23 @@ From the frontend directory:
 
 Set the frontend API base URL in a local environment file:
 
-- `VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1`
+- `VITE_API_BASE_URL=http://localhost:8000`
+
+## Docker
+
+From the repository root:
+
+- `docker compose build`
+- `docker compose up -d`
+- `docker compose logs -f`
+- `docker compose down`
+
+Application URLs:
+
+- Frontend: `http://localhost:8080`
+- Backend: `http://localhost:8000`
+- Health: `http://localhost:8000/api/v1/health`
+- Readiness: `http://localhost:8000/api/v1/ready`
 
 ## Notes
 
