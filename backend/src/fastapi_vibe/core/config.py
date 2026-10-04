@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     auth_username: str = "admin"
     auth_password: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
     jwt_secret_key: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
+    service_api_key: SecretStr = SecretStr("change-me-in-development-use-a-real-secret")
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=60, gt=0)
 
@@ -147,11 +148,24 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET_KEY is required and must be a non-empty secret.")
         return SecretStr(secret)
 
+    @field_validator("service_api_key", mode="before")
+    @classmethod
+    def validate_service_api_key(cls, value: object) -> SecretStr:
+        if value is None:
+            raise ValueError("SERVICE_API_KEY is required and must be a non-empty secret.")
+
+        secret = str(value).strip()
+        if not secret:
+            raise ValueError("SERVICE_API_KEY is required and must be a non-empty secret.")
+
+        return SecretStr(secret)
+
     @model_validator(mode="after")
     def validate_production_security_settings(self) -> "Settings":
         environment = str(self.environment).strip().lower()
         secret = self.jwt_secret_key.get_secret_value().strip()
         auth_password = self.auth_password.get_secret_value().strip()
+        service_api_key = self.service_api_key.get_secret_value().strip()
         placeholder_values = {
             "change-me-in-development",
             "change-me-in-development-use-a-real-secret",
@@ -169,6 +183,12 @@ class Settings(BaseSettings):
         if environment == "production" and auth_password.lower() in placeholder_values:
             raise ValueError(
                 "AUTH_PASSWORD must be set to a real secret in production. "
+                "Do not use the development placeholder value."
+            )
+
+        if environment == "production" and service_api_key.lower() in placeholder_values:
+            raise ValueError(
+                "SERVICE_API_KEY must be set to a real secret in production. "
                 "Do not use the development placeholder value."
             )
 

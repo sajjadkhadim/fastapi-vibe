@@ -1,4 +1,5 @@
 import asyncio
+from http import client
 import json
 
 import httpx
@@ -976,3 +977,67 @@ def test_ai_chat_stream_failure_after_start_does_not_expose_internal_details() -
     assert 'The AI provider is unavailable.' in response.text
 
     app.dependency_overrides.clear()
+
+
+def service_headers(user_id: str = "service-user") -> dict[str, str]:
+    settings = get_settings()
+    return {
+        "X-Service-Api-Key": settings.service_api_key.get_secret_value(),
+        "X-User-Id": user_id,
+    }
+
+
+def test_ai_chat_accepts_service_authentication(
+    monkeypatch : pytest.MonkeyPatch,
+) -> None:
+    
+    monkeypatch.setattr(
+        "fastapi_vibe.providers.ollama_client.OllamaClient.generate",
+        lambda self, message: "Service-authenticated response",
+    )
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/ai/chat",
+        headers=service_headers("dotnet-user-123"),
+        json={"message": "Hello from .NET"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "Service-authenticated response"
+
+
+def test_ai_chat_rejects_invalid_service_api_key() -> None:
+    headers = service_headers("dotnet-user-123")
+    headers["X-Service-Api-Key"] = "invalid-key"
+
+    app = create_app()
+    client = TestClient(app)
+    
+    response = client.post(
+        "/api/v1/ai/chat",
+        headers=headers,
+        json={"message": "Hello"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_ai_chat_requires_user_id_for_service_authentication() -> None:
+    settings = get_settings()
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/ai/chat",
+        headers={
+            "X-Service-Api-Key": settings.service_api_key.get_secret_value(),
+        },
+        json={"message": "Hello"},
+    )
+
+    print(response.status_code)
+    print(response.json())
+
+    assert response.status_code == 400

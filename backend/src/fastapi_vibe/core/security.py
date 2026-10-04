@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
+import secrets
+
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from fastapi_vibe.core.config import get_settings
@@ -80,3 +82,81 @@ def get_current_user(
         )
 
     return decode_access_token(credentials.credentials)
+
+def require_service_api_key(
+    service_api_key: Annotated[
+        str | None,
+        Header(alias="X-Service-Api-Key"),
+    ] = None,
+) -> None:
+    settings = get_settings()
+    expected_key = settings.service_api_key.get_secret_value()
+
+    if service_api_key is None or not service_api_key.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Service authentication required",
+        )
+
+    if not secrets.compare_digest(service_api_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid service authentication credentials",
+        )
+
+def authenticate_ai_request(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(bearer_scheme),
+    ],
+    service_api_key: Annotated[
+        str | None,
+        Header(alias="X-Service-Api-Key"),
+    ] = None,
+    user_id: Annotated[
+        str | None,
+        Header(alias="X-User-Id"),
+    ] = None,
+) -> str:
+    """
+    Authenticate an AI request using either:
+
+    1. User JWT
+       Authorization: Bearer <token>
+
+    2. Internal service authentication
+       X-Service-Api-Key: <service-key>
+       X-User-Id: <user-id>
+
+    Returns the trusted user subject.
+    """
+    settings = get_settings()
+
+    # Internal service-to-service authentication.
+    if service_api_key is not None:
+        expected_key = settings.service_api_key.get_secret_value()
+
+        if not secrets.compare_digest(service_api_key, expected_key):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid service authentication credentials",
+            )
+
+        if user_id is None or not user_id.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="X-User-Id header is required",
+            )
+
+        return user_id.strip()
+
+    # Existing direct user authentication.
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    payload = decode_access_token(credentials.credentials)
+    return str(payload["sub"])

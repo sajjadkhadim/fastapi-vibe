@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_vibe.core.logging import get_request_id
-from fastapi_vibe.core.security import get_current_user
+from fastapi_vibe.core.security import authenticate_ai_request
 from fastapi_vibe.db.session import get_db
 from fastapi_vibe.errors.llm import LLMError
 from fastapi_vibe.providers.llm_client import LLMClient, get_llm_client
@@ -25,13 +25,12 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 @router.post("/chat", response_model=ChatResponse)
 async def chat_with_ai(
     payload: ChatRequest,
-    user: Annotated[dict[str, object], Depends(get_current_user)],
+    user_subject: Annotated[str, Depends(authenticate_ai_request)],
     session: Annotated[AsyncSession, Depends(get_db)],
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
     background_tasks: BackgroundTasks,
 ) -> ChatResponse:
     service = ChatService(llm_client)
-    user_subject = str(user.get("sub", "anonymous"))
     start = time.perf_counter()
     response = await service.generate(payload.message, session=session, user_subject=user_subject)
     duration_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -49,7 +48,7 @@ async def chat_with_ai(
 def chat_with_ai_stream(
     request: Request,
     payload: ChatRequest,
-    _: Annotated[dict[str, object], Depends(get_current_user)],
+    _: Annotated[str, Depends(authenticate_ai_request)],
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
     background_tasks: BackgroundTasks,
 ) -> StreamingResponse:

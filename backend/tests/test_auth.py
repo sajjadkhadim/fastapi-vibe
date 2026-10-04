@@ -57,3 +57,11 @@ def test_generated_token_can_be_used_for_protected_routes(auth_client: TestClien
     )
 
     assert response.status_code == 200
+
+def service_headers(user_id: str = "test-user") -> dict[str, str]:
+    settings = get_settings()
+
+    return {
+        "X-Service-Api-Key": settings.service_api_key.get_secret_value(),
+        "X-User-Id": user_id,
+    }

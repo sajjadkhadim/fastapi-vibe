@@ -1,0 +1,9 @@
+$kind: http-request
+description: ""
+url: "{{ApiBaseURL}}/api/v1/auth/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{supabase_service_role_api_key_06bo}}"
+order: 4439090037995776

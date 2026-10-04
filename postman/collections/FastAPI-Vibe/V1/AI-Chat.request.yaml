@@ -1,6 +1,6 @@
 $kind: http-request
 description: ""
-url: "{{BaseURL}}/ai/chat"
+url: "{{FastApiBaseURL}}/api/v1/ai/chat"
 method: POST
 body:
   type: json

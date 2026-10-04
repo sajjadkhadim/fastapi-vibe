@@ -1,0 +1,5 @@
+$kind: collection
+variables:
+  - key: supabase_service_role_api_key_06bo
+    secret: true
+    disabled: false

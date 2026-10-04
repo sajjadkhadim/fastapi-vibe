@@ -1,0 +1,18 @@
+$kind: http-request
+description: ""
+url: "{{ApiBaseURL}}/api/v1/conversations"
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"userId\": \"53ab9144-2e9e-4ec7-bb4a-247afe6ff82b\",\r
+
+    \  \"title\": \"My AI Conversation\"\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{supabase_service_role_api_key_06bo}}"
+order: 1788255514738
