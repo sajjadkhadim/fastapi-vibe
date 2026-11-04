@@ -7,3 +7,11 @@ localResources:
 resourceNameMappings:
   specs:
     - ../postman/specs/FastAPI-Vibe/FastAPI-Vibe.yaml: FastAPI-Vibe
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
+cloudResources:
+  globals:
+    ../postman/globals/workspace.globals.yaml: f2bf34a4-c5ec-4883-803a-e763c4fabf30
+  collections:
+    ../postman/collections/FastAPI-V1: 62e4dd38-b95d-46b4-ad23-efc72a237ee1

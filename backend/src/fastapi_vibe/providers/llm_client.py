@@ -46,6 +46,14 @@ def create_llm_client(settings: Settings) -> LLMClient:
 
 
 def get_llm_client(settings: Annotated[Settings, Depends(get_settings)]) -> LLMClient:
+
+    print("=== LLM SETTINGS ===")
+    print("provider:", settings.llm_provider)
+    print("model:", settings.llm_model)
+    print("base_url:", settings.llm_api_base_url)
+    print("timeout:", settings.llm_timeout_seconds)
+    print("max_retries:", settings.llm_max_retries)
+    print("====================")
     try:
         return create_llm_client(settings)
     except ValueError as exc:

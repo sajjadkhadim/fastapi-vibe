@@ -1,6 +1,0 @@
-$kind: http-request
-name: Ready
-description: ""
-url: "{{BaseURL}}/ready"
-method: GET
-order: 340830687812148

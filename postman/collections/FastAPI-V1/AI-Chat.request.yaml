@@ -1,0 +1,17 @@
+$kind: http-request
+name: AI/Chat
+description: ""
+url: "{{FastApiBaseURL}}/api/v1/ai/chat"
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \    \"message\": \"What is LLM? Give very short answer\"\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: ""
+order: 2008774579342597
